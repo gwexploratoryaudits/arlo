@@ -7,11 +7,15 @@ Note that this library works for one contest at a time, as if each contest being
 targeted is being audited completely independently.
 """
 import math
+import logging
 from typing import Dict, Tuple, Optional
 from typing_extensions import Literal, TypedDict
 from scipy import stats
 
 from .sampler_contest import Contest
+from .shim import minerva_sample_sizes, get_minerva_test_statistics  # type: ignore
+
+from ..config import ALGORITHM
 
 
 def get_expected_sample_sizes(
@@ -111,6 +115,27 @@ def get_test_statistics(
             for winner in winners:
                 T[(winner, cand)] *= ((1 - winners[winner]["swl"][cand]) / 0.5) ** votes
 
+    logging.debug(f"bravo test_stats: T={T}")
+
+    if ALGORITHM == "minerva":
+        for winner, winner_res in winners.items():
+            for loser, loser_res in losers.items():
+                res = get_minerva_test_statistics(
+                    0.1,
+                    winner_res["p_w"],
+                    loser_res["p_l"],
+                    sample_results[winner],
+                    sample_results[loser],
+                )
+                logging.debug(
+                    f"minerva test_stats {res=} for: {winner_res['p_w']=}, {loser_res['p_l']=}, {sample_results[winner]=}, {sample_results[loser]=})"
+                )
+                T[(winner, loser)] = 1.0 if res is None else 1.0 / res
+
+        logging.debug(f"minerva test_stats return: T={T}")
+        return T
+
+    # else.....
     return T
 
 
@@ -420,4 +445,10 @@ def compute_risk(
         measurements[pair] = 1 / T[pair]
         if measurements[pair] > risk_limit:
             finished = False
+    logging.debug(f"samples {sample_results}, measurements {measurements}")
     return measurements, finished
+
+
+# Quick-and-dirty way to switch between auditing algorithms: override the function
+if ALGORITHM == "minerva":
+    bravo_sample_sizes = minerva_sample_sizes
